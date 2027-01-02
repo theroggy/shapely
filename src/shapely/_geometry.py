@@ -794,7 +794,7 @@ def collection_extract(
         # input.
         return _collection_extract_single(
             geometry=geometry,
-            base_geometrytype_id=base_geometrytype_id,
+            base_geometrytype=base_geometrytype_id,
             on_invalid=on_invalid,
         )
 
@@ -823,7 +823,7 @@ def collection_extract(
             [
                 _collection_extract_single(
                     geometry=geom,
-                    base_geometrytype_id=base_geometrytype_id,
+                    base_geometrytype=base_geometrytype_id,
                     on_invalid=on_invalid,
                 )
                 for geom in result[is_collection]
@@ -868,7 +868,7 @@ def collection_extract(
         result = np.array(
             [
                 _collection_extract_single(
-                    geometry=geom, base_geometrytype_id=base_id, on_invalid=on_invalid
+                    geometry=geom, base_geometrytype=base_id, on_invalid=on_invalid
                 )
                 for geom, base_id in zip(geometry, base_geometrytype_ids, strict=True)
             ]
@@ -879,40 +879,26 @@ def collection_extract(
 
 def _collection_extract_single(
     geometry: BaseGeometry | None,
-    base_geometrytype_id: int,
+    base_geometrytype: int,
     on_invalid: OnInvalidType = "geometrycollection",
 ) -> BaseGeometry | None:
     """Extract the requested base type from a collection for a single geometry."""
     if geometry is None:
         return None
-    if base_geometrytype_id == 0:
+    if base_geometrytype == 0:
         return geometry
-    if isinstance(geometry, np.ndarray) and np.ndim(geometry) == 0:
-        # geometry is a single-element ndarray: this is not supported
-        raise ValueError(
-            "input geometry is a 1-element ndarray, extract it using geometry.item()"
-        )
 
-    if isinstance(geometry, MultiPoint | Point):
-        if base_geometrytype_id == 1:
-            return geometry
-    elif isinstance(geometry, LineString | MultiLineString):
-        if base_geometrytype_id == 2:
-            return geometry
-    elif isinstance(geometry, MultiPolygon | Polygon):
-        if base_geometrytype_id == 3:
-            return geometry
-    elif isinstance(geometry, GeometryCollection):
+    if isinstance(geometry, GeometryCollection):
         # Lazy imports to avoid circular dependency at module load time.
         from shapely.predicates import is_empty
 
         parts = get_parts(geometry, recursive=True)
-        keep = (get_dimensions(parts) == base_geometrytype_id - 1) & ~is_empty(parts)
+        keep = (get_dimensions(parts) == base_geometrytype - 1) & ~is_empty(parts)
         results = parts[keep]
 
         if len(results) == 0:
             # No matching parts: empty multitype of the asked type.
-            return BaseGeometryType(base_geometrytype_id).to_multitype()
+            return BaseGeometryType(base_geometrytype).to_multitype()
         elif len(results) == 1:
             return results[0]
 
@@ -920,9 +906,9 @@ def _collection_extract_single(
         # Lazy import to avoid circular dependency at module load time.
         from shapely.creation import multilinestrings, multipoints, multipolygons
 
-        if base_geometrytype_id == 1:
+        if base_geometrytype == 1:
             result = multipoints(results)
-        elif base_geometrytype_id == 2:
+        elif base_geometrytype == 2:
             result = multilinestrings(results)
         else:  # base_geometrytype_id == 3
             result = multipolygons(results)
@@ -933,19 +919,23 @@ def _collection_extract_single(
 
         assert isinstance(result, BaseGeometry)
         return result
-    else:
-        # Unreachable: all shapely geometry types are handled.
-        raise ValueError(  # pragma: no cover
-            f"Invalid/unsupported geometry(type): {geometry}"
+    elif base_geometrytype == 1 and isinstance(geometry, MultiPoint | Point):
+        return geometry
+    elif base_geometrytype == 2 and isinstance(geometry, LineString | MultiLineString):
+        return geometry
+    elif base_geometrytype == 3 and isinstance(geometry, MultiPolygon | Polygon):
+        return geometry
+    elif isinstance(geometry, BaseMultipartGeometry):
+        return BaseGeometryType(base_geometrytype).to_multitype()
+    elif isinstance(geometry, BaseGeometry):
+        return BaseGeometryType(base_geometrytype).to_singletype()
+    elif isinstance(geometry, np.ndarray) and np.ndim(geometry) == 0:
+        # geometry is a single-element ndarray: this is not supported
+        raise ValueError(
+            "input geometry is a 1-element ndarray, extract it using geometry.item()"
         )
-
-    # No parts of the asked base_geometrytype were found: return an empty
-    # geometry of the asked type. For atomic input an empty atomic geometry,
-    # for multi-type or collection input an empty multitype.
-    if isinstance(geometry, BaseMultipartGeometry):
-        return BaseGeometryType(base_geometrytype_id).to_multitype()
-
-    return BaseGeometryType(base_geometrytype_id).to_singletype()
+    else:
+        raise ValueError(f"Invalid/unsupported geometry(type): {geometry}")
 
 
 def _extract_0dim_ndarray(geometry: Any) -> Any:
@@ -1060,7 +1050,7 @@ def _validate_multipolygon(
         # alongside the polygons, so extract only polygons.
         # on_invalid="keep" is used because make_valid output is already valid.
         extracted = _collection_extract_single(
-            validated, base_geometrytype_id=3, on_invalid="keep"
+            validated, base_geometrytype=3, on_invalid="keep"
         )
         assert isinstance(extracted, BaseGeometry)
         return extracted
